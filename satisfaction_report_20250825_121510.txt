@@ -1,0 +1,13 @@
+MICROEXPRESSION SATISFACTION ANALYSIS REPORT
+==================================================
+Generated: 2025-08-25 12:15:10
+
+SUMMARY STATISTICS:
+Total frames: 956
+Average satisfaction: 0.335
+Min satisfaction: 0.000
+Max satisfaction: 0.801
+Standard deviation: 0.228
+
+Recommendations:
+- Moderate satisfaction. Room for improvement in comfort/engagement.

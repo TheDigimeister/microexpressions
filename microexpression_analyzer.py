@@ -230,13 +230,13 @@ class SatisfactionPredictor:
         self.baseline_frames = 0
         self.calibration_period = 60  # frames to establish baseline
         
-        # Initialize with baseline satisfaction mapping
+        # Initialize with updated satisfaction mapping - emphasize mouth and penalize easily
         self.satisfaction_weights = {
-            'eye_openness': 0.25,
-            'mouth_curvature': 0.35,
-            'eyebrow_position': 0.20,
-            'facial_symmetry': 0.10,
-            'micro_movements': 0.10
+            'eye_openness': 0.20,        # Moderate weight for eye squinting
+            'mouth_curvature': 0.40,     # Higher weight for mouth (most reliable)
+            'eyebrow_position': 0.25,    # Higher weight for eyebrows (good negative indicator)
+            'facial_symmetry': 0.10,     # Lower weight for symmetry
+            'micro_movements': 0.05      # Lower weight for movements (can be noise)
         }
     
     def predict_satisfaction(self, features: np.ndarray) -> float:
@@ -253,7 +253,7 @@ class SatisfactionPredictor:
         if not self.baseline_established:
             self._update_baseline(features)
             if self.baseline_frames < self.calibration_period:
-                return 0.5  # Return neutral during calibration
+                return 0.4  # Return pessimistic baseline during calibration
         
         try:
             # Calculate satisfaction using improved algorithm
@@ -262,14 +262,22 @@ class SatisfactionPredictor:
             # Add temporal component if we have enough history
             if len(self.feature_history) >= 5:
                 temporal_score = self._calculate_temporal_satisfaction()
-                satisfaction_score = 0.6 * satisfaction_score + 0.4 * temporal_score
+                satisfaction_score = 0.5 * satisfaction_score + 0.5 * temporal_score  # Equal weighting
             
-            # Apply smoothing to reduce jitter
+            # Apply more aggressive smoothing to reduce jitter
             if self.satisfaction_history:
                 prev_score = self.satisfaction_history[-1]
-                satisfaction_score = 0.7 * satisfaction_score + 0.3 * prev_score
+                satisfaction_score = 0.6 * satisfaction_score + 0.4 * prev_score  # More smoothing
             
-            # Normalize to 0-1 range
+            # Apply stricter normalization - but soften the high-end compression
+            if satisfaction_score > 0.65:
+                # Make high satisfaction achievable but not too easy - softer compression
+                satisfaction_score = 0.65 + (satisfaction_score - 0.65) * 0.7  # Increased from 0.5
+            elif satisfaction_score < 0.4:
+                # Make low satisfaction easier - expand lower range  
+                satisfaction_score = satisfaction_score * 1.2
+            
+            # Final clamp to 0-1 range
             satisfaction_score = max(0.0, min(1.0, satisfaction_score))
             
             self.satisfaction_history.append(satisfaction_score)
@@ -297,11 +305,13 @@ class SatisfactionPredictor:
             print(f"Baseline established after {self.baseline_frames} frames")
     
     def _calculate_enhanced_satisfaction(self, features: np.ndarray) -> float:
-        """Enhanced satisfaction calculation with better feature analysis"""
+        """Enhanced satisfaction calculation with stricter high satisfaction and easier low satisfaction"""
         if len(features) < 8 or self.baseline_features is None:
-            return 0.5
+            return 0.4  # baseline slightly below neutral (more pessimistic)
         
-        score = 0.5  # baseline neutral
+        score = 0.4  # Start with slightly pessimistic baseline
+        negative_indicators = 0  # Count negative satisfaction indicators
+        positive_indicators = 0  # Count positive satisfaction indicators
         
         try:
             # Eye analysis (features 0-1: left_ear, right_ear)
@@ -311,14 +321,20 @@ class SatisfactionPredictor:
                 avg_ear = (left_ear + right_ear) / 2
                 baseline_ear = (self.baseline_features[0] + self.baseline_features[1]) / 2
                 
-                # Detect eye squinting (often associated with genuine smiles)
+                # Detect eye squinting (often associated with genuine smiles) - relaxed
                 ear_ratio = avg_ear / baseline_ear if baseline_ear > 0 else 1.0
-                if 0.7 <= ear_ratio <= 0.9:  # Moderate squinting
-                    score += 0.15
-                elif ear_ratio < 0.7:  # Strong squinting (big smile)
-                    score += 0.25
-                elif ear_ratio > 1.2:  # Wide eyes (surprise/interest)
-                    score += 0.1
+                if 0.65 <= ear_ratio <= 0.88:  # Moderate squinting - relaxed range
+                    score += 0.12  # Increased bonus
+                    positive_indicators += 1
+                elif ear_ratio < 0.65:  # Strong squinting (big smile) - relaxed threshold
+                    score += 0.18  # Increased from 0.15
+                    positive_indicators += 2
+                elif ear_ratio > 1.25:  # Wide eyes (surprise/interest) - relaxed threshold
+                    score += 0.08  # Increased bonus
+                    positive_indicators += 1
+                elif ear_ratio > 1.5:  # Overly wide eyes (stress/fear)
+                    score -= 0.1
+                    negative_indicators += 1
             
             # Mouth analysis (features 2-7: width, height, ratio, corner_distance, corner_elevation, mouth_curve)
             if len(features) >= 8:
@@ -334,29 +350,52 @@ class SatisfactionPredictor:
                 baseline_elevation = self.baseline_features[6]
                 baseline_curve = self.baseline_features[7]
                 
-                # Smile detection based on mouth width increase
+                # Smile detection - moderately strict requirements
                 width_ratio = mouth_width / baseline_width if baseline_width > 0 else 1.0
-                if width_ratio > 1.1:  # Mouth wider than baseline
-                    score += 0.2 * min(1.0, (width_ratio - 1.0) * 5)  # Scale bonus
+                if width_ratio > 1.15:  # Mouth moderately wider (relaxed from 1.2)
+                    bonus = 0.18 * min(1.0, (width_ratio - 1.15) * 6)  # Increased bonus and relaxed scaling
+                    score += bonus
+                    positive_indicators += 1
+                elif width_ratio < 0.9:  # Mouth narrower (potential frown)
+                    score -= 0.15
+                    negative_indicators += 2
                 
-                # Corner elevation (key smile indicator)
+                # Corner elevation (key smile indicator) - relaxed thresholds
                 elevation_change = corner_elevation - baseline_elevation
-                if elevation_change > 2.0:  # Corners raised significantly
-                    score += 0.3  # Strong smile indicator
-                elif elevation_change > 1.0:  # Moderate corner raise
-                    score += 0.15
+                if elevation_change > 2.5:  # Corners raised significantly (relaxed from 3.0)
+                    score += 0.25  # Increased from 0.2
+                    positive_indicators += 2
+                elif elevation_change > 1.2:  # Moderate corner raise (relaxed from 1.5)
+                    score += 0.12  # Increased from 0.08
+                    positive_indicators += 1
+                elif elevation_change < -1.5:  # Corners lowered (frown)
+                    score -= 0.25
+                    negative_indicators += 3
+                elif elevation_change < -0.5:  # Slight corner lowering
+                    score -= 0.1
+                    negative_indicators += 1
                 
-                # Mouth curvature (upward curve indicates smile)
+                # Mouth curvature (upward curve indicates smile) - relaxed
                 curve_change = mouth_curve - baseline_curve
-                if curve_change < -0.001:  # Negative curve (upward smile)
-                    score += 0.2 * min(1.0, abs(curve_change) * 1000)
+                if curve_change < -0.0015:  # Relaxed negative curve requirement (from -0.002)
+                    bonus = 0.18 * min(1.0, abs(curve_change) * 600)  # Increased bonus and relaxed scaling
+                    score += bonus
+                    positive_indicators += 1
+                elif curve_change > 0.001:  # Downward curve (frown)
+                    score -= 0.2
+                    negative_indicators += 2
                 
-                # Mouth openness (can indicate laughter or speech)
+                # Mouth openness - more nuanced
                 height_ratio = mouth_height / baseline_height if baseline_height > 0 else 1.0
-                if 1.2 <= height_ratio <= 2.0:  # Moderate opening
-                    score += 0.1
-                elif height_ratio > 2.0:  # Large opening (laughter)
-                    score += 0.15
+                if 1.5 <= height_ratio <= 2.5:  # Moderate opening (stricter range)
+                    score += 0.05  # Reduced from 0.1
+                    positive_indicators += 1
+                elif height_ratio > 3.0:  # Large opening (laughter) - stricter
+                    score += 0.1  # Reduced from 0.15
+                    positive_indicators += 1
+                elif height_ratio < 0.8:  # Tight-lipped (potentially negative)
+                    score -= 0.1
+                    negative_indicators += 1
             
             # Eyebrow analysis (features 8-9: left_height, right_height)
             if len(features) >= 10:
@@ -366,40 +405,65 @@ class SatisfactionPredictor:
                 baseline_left_eyebrow = self.baseline_features[8]
                 baseline_right_eyebrow = self.baseline_features[9]
                 
-                # Eyebrow raise (surprise, interest)
+                # Eyebrow analysis - more nuanced
                 left_ratio = left_eyebrow / baseline_left_eyebrow if baseline_left_eyebrow > 0 else 1.0
                 right_ratio = right_eyebrow / baseline_right_eyebrow if baseline_right_eyebrow > 0 else 1.0
                 avg_eyebrow_ratio = (left_ratio + right_ratio) / 2
                 
-                if avg_eyebrow_ratio > 1.2:  # Raised eyebrows
-                    score += 0.1
-                elif avg_eyebrow_ratio < 0.8:  # Lowered eyebrows (could be frowning)
-                    score -= 0.15
+                if avg_eyebrow_ratio > 1.3:  # Raised eyebrows (stricter from 1.2)
+                    score += 0.05  # Reduced from 0.1
+                    positive_indicators += 1
+                elif avg_eyebrow_ratio < 0.7:  # Lowered eyebrows (frowning, stricter from 0.8)
+                    score -= 0.2  # Increased penalty from 0.15
+                    negative_indicators += 2
+                elif avg_eyebrow_ratio < 0.85:  # Slightly lowered (mild concern)
+                    score -= 0.08
+                    negative_indicators += 1
             
-            # Facial symmetry (last feature)
+            # Facial symmetry (last feature) - stricter requirements
             if len(features) >= 11:
                 symmetry = features[-1]
                 baseline_symmetry = self.baseline_features[-1]
                 
-                # Higher symmetry often correlates with positive expressions
                 symmetry_ratio = symmetry / baseline_symmetry if baseline_symmetry > 0 else 1.0
-                if symmetry_ratio > 1.05:
-                    score += 0.05
-                elif symmetry_ratio < 0.95:
-                    score -= 0.05
+                if symmetry_ratio > 1.1:  # Higher symmetry requirement (from 1.05)
+                    score += 0.03  # Reduced from 0.05
+                elif symmetry_ratio < 0.9:  # Asymmetry penalty (stricter from 0.95)
+                    score -= 0.08  # Increased penalty from 0.05
+                    negative_indicators += 1
             
-            # Expression intensity bonus
+            # Expression intensity analysis - penalize lack of expression
             total_change = 0
             for i in range(min(len(features), len(self.baseline_features))):
                 if self.baseline_features[i] > 0:
                     change = abs(features[i] - self.baseline_features[i]) / self.baseline_features[i]
                     total_change += change
             
-            # Moderate changes indicate active expressions
-            if 0.1 <= total_change <= 0.5:
-                score += 0.1
-            elif total_change > 0.5:
-                score += 0.05  # Very large changes might be artifacts
+            # Penalize flat/unexpressive faces more
+            if total_change < 0.05:  # Very little expression
+                score -= 0.15  # Penalty for lack of expression
+                negative_indicators += 2
+            elif 0.05 <= total_change <= 0.15:  # Moderate changes indicate active expressions
+                score += 0.05  # Reduced from 0.1
+                positive_indicators += 1
+            elif total_change > 0.8:  # Very large changes might be artifacts or stress
+                score -= 0.1
+                negative_indicators += 1
+            
+            # Apply satisfaction thresholds - relaxed requirements for high satisfaction
+            # Require positive indicators for high satisfaction but make it more achievable
+            if positive_indicators >= 3 and negative_indicators <= 1:
+                # High satisfaction with good evidence - small bonus
+                score += 0.05
+            elif positive_indicators >= 2 and negative_indicators <= 2:
+                # Moderate positive
+                pass
+            elif negative_indicators >= 2:
+                # Amplify negative satisfaction
+                score -= 0.1 * negative_indicators
+            elif positive_indicators == 0 and negative_indicators == 0:
+                # No clear expression - slightly negative
+                score -= 0.05
             
         except Exception as e:
             print(f"Error in enhanced satisfaction calculation: {e}")
@@ -407,15 +471,17 @@ class SatisfactionPredictor:
         return score
     
     def _calculate_temporal_satisfaction(self) -> float:
-        """Calculate satisfaction based on temporal changes"""
+        """Calculate satisfaction based on temporal changes - stricter for high satisfaction"""
         if len(self.feature_history) < 5:
-            return 0.5
+            return 0.4  # Slightly pessimistic baseline
         
         try:
             recent_features = np.array(self.feature_history[-5:])
             
-            # Analyze feature changes over time
-            score = 0.5
+            # Start with slightly pessimistic score
+            score = 0.4
+            positive_patterns = 0
+            negative_patterns = 0
             
             # Look for positive patterns in mouth movement (smiling)
             if recent_features.shape[1] >= 8:
@@ -423,51 +489,90 @@ class SatisfactionPredictor:
                 corner_elevations = recent_features[:, 6]  # corner elevation over time
                 mouth_curves = recent_features[:, 7]  # mouth curvature over time
                 
-                # Mouth width trend (smile formation)
+                # Mouth width trend (smile formation) - relaxed
                 mouth_trend = np.polyfit(range(len(mouth_widths)), mouth_widths, 1)[0]
-                if mouth_trend > 0:  # Mouth getting wider (smile forming)
-                    score += 0.2
+                if mouth_trend > 0.3:  # Relaxed requirement for width increase (from 0.5)
+                    score += 0.18  # Increased from 0.15
+                    positive_patterns += 1
+                elif mouth_trend < -0.3:  # Mouth getting narrower (frown)
+                    score -= 0.2
+                    negative_patterns += 2
                 
-                # Corner elevation trend (most reliable smile indicator)
+                # Corner elevation trend (most reliable smile indicator) - relaxed
                 if len(corner_elevations) > 1:
                     elevation_trend = np.polyfit(range(len(corner_elevations)), corner_elevations, 1)[0]
-                    if elevation_trend > 0.1:  # Corners rising
-                        score += 0.25
+                    if elevation_trend > 0.2:  # Relaxed requirement for corner rise (from 0.3)
+                        score += 0.22  # Increased from 0.2
+                        positive_patterns += 2
+                    elif elevation_trend < -0.2:  # Corners dropping (frown forming)
+                        score -= 0.25
+                        negative_patterns += 3
                 
-                # Curvature trend (smile curve developing)
+                # Curvature trend (smile curve developing) - stricter
                 if len(mouth_curves) > 1:
                     curve_trend = np.polyfit(range(len(mouth_curves)), mouth_curves, 1)[0]
-                    if curve_trend < -0.0001:  # Curve becoming more positive (smile-like)
-                        score += 0.15
+                    if curve_trend < -0.0005:  # Much stricter requirement for positive curve
+                        score += 0.1  # Reduced from 0.15
+                        positive_patterns += 1
+                    elif curve_trend > 0.0003:  # Curve becoming negative (frown)
+                        score -= 0.15
+                        negative_patterns += 2
                 
-                # Check for mouth stability (consistent smile)
+                # Check for stability patterns
                 mouth_std = np.std(mouth_widths)
                 elevation_std = np.std(corner_elevations)
-                if mouth_std < np.mean(mouth_widths) * 0.1 and elevation_std < 1.0:  # Stable smile
-                    score += 0.1
+                
+                # Sustained smile (stricter requirements)
+                if mouth_std < np.mean(mouth_widths) * 0.05 and elevation_std < 0.5:  # Very stable
+                    if np.mean(corner_elevations) > np.mean(corner_elevations[:2]) + 1.0:  # And elevated
+                        score += 0.08  # Reduced from 0.1
+                        positive_patterns += 1
+                
+                # Sustained negative expression
+                if elevation_std < 0.5:  # Stable
+                    if np.mean(corner_elevations) < np.mean(corner_elevations[:2]) - 0.5:  # And lowered
+                        score -= 0.15
+                        negative_patterns += 2
             
-            # Eye squinting patterns (Duchenne smile indicator)
+            # Eye squinting patterns (Duchenne smile indicator) - stricter
             if recent_features.shape[1] >= 2:
                 eye_aspects = np.mean(recent_features[:, :2], axis=1)
                 eye_trend = np.polyfit(range(len(eye_aspects)), eye_aspects, 1)[0]
                 
-                if eye_trend < 0:  # Eyes getting more squinted
-                    score += 0.15
+                if eye_trend < -0.005:  # Much stricter requirement for eye squinting
+                    score += 0.1  # Reduced from 0.15
+                    positive_patterns += 1
+                elif eye_trend > 0.008:  # Eyes opening wider (potential stress)
+                    score -= 0.1
+                    negative_patterns += 1
             
-            # Movement consistency (not too jittery)
+            # Movement consistency analysis
             feature_changes = np.diff(recent_features, axis=0)
             movement_intensity = np.mean(np.abs(feature_changes))
             
-            if 0.01 <= movement_intensity <= 0.1:  # Moderate, natural movement
-                score += 0.1
-            elif movement_intensity > 0.2:  # Too much movement (might be noise)
+            if 0.005 <= movement_intensity <= 0.08:  # Natural, moderate movement (stricter)
+                score += 0.05  # Reduced from 0.1
+            elif movement_intensity > 0.2:  # Too much movement (stress/noise)
+                score -= 0.15  # Increased penalty from 0.1
+                negative_patterns += 1
+            elif movement_intensity < 0.002:  # Too little movement (flat affect)
                 score -= 0.1
+                negative_patterns += 1
+            
+            # Apply pattern-based adjustments - more generous for positive patterns
+            # High satisfaction requires multiple positive patterns but is more achievable
+            if positive_patterns >= 2 and negative_patterns == 0:
+                score += 0.08  # Increased bonus for multiple positive patterns
+            elif negative_patterns >= 2:
+                score -= 0.1 * negative_patterns  # Amplify negative patterns
+            elif positive_patterns == 0 and negative_patterns == 0:
+                score -= 0.05  # Penalty for no clear patterns
             
             return score
             
         except Exception as e:
             print(f"Error in temporal satisfaction calculation: {e}")
-            return 0.5
+            return 0.4
     
     def _get_baseline_mouth_width(self) -> List[float]:
         """Get baseline mouth width measurements"""
@@ -482,7 +587,7 @@ class SatisfactionPredictor:
         return mouth_widths if mouth_widths else [20.0]
     
     def get_satisfaction_trend(self) -> str:
-        """Get the trend of satisfaction over time"""
+        """Get the trend of satisfaction over time - updated for stricter scale"""
         if len(self.satisfaction_history) < 5:
             return "neutral"
         
@@ -492,9 +597,10 @@ class SatisfactionPredictor:
         
         trend = np.polyfit(range(len(recent)), recent, 1)[0]
         
-        if trend > 0.01:
+        # More sensitive trend detection for the stricter scale
+        if trend > 0.008:  # Smaller threshold for increasing (was 0.01)
             return "increasing"
-        elif trend < -0.01:
+        elif trend < -0.008:  # Smaller threshold for decreasing (was -0.01)
             return "decreasing"
         else:
             return "stable"
@@ -614,15 +720,19 @@ class MicroexpressionAnalyzer:
         return annotated_frame
     
     def _get_satisfaction_color(self, satisfaction: float) -> Tuple[int, int, int]:
-        """Get color based on satisfaction level"""
-        if satisfaction < 0.3:
-            return (0, 0, 255)  # Red (low satisfaction)
+        """Get color based on satisfaction level - adjusted for more achievable green"""
+        if satisfaction < 0.2:
+            return (0, 0, 255)  # Red (very low satisfaction)
+        elif satisfaction < 0.35:
+            return (0, 100, 255)  # Orange-Red (low satisfaction)
         elif satisfaction < 0.5:
-            return (0, 165, 255)  # Orange (moderate satisfaction)
-        elif satisfaction < 0.7:
-            return (0, 255, 255)  # Yellow (good satisfaction)
+            return (0, 165, 255)  # Orange (below neutral)
+        elif satisfaction < 0.65:
+            return (0, 255, 255)  # Yellow (neutral to moderate)
+        elif satisfaction < 0.75:  # Lowered from 0.8 to make green more accessible
+            return (50, 255, 50)  # Light Green (good satisfaction)
         else:
-            return (0, 255, 0)  # Green (high satisfaction)
+            return (0, 255, 0)  # Green (high satisfaction - more achievable)
     
     def run_analysis(self, duration: Optional[int] = None, save_results: bool = True):
         """Run real-time microexpression analysis"""

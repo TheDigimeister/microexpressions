@@ -72,11 +72,19 @@ This provides:
 
 ### Understanding the Output
 
-#### Satisfaction Score (0.0 - 1.0)
-- **0.0 - 0.3**: Low satisfaction (red)
-- **0.3 - 0.5**: Moderate satisfaction (orange)
-- **0.5 - 0.7**: Good satisfaction (yellow)
-- **0.7 - 1.0**: High satisfaction (green)
+#### Satisfaction Score (0.0 - 1.0) - Balanced Stringent Scale
+- **0.0 - 0.2**: Very low satisfaction (red) - serious negative expressions
+- **0.2 - 0.35**: Low satisfaction (orange-red) - mild negative expressions
+- **0.35 - 0.5**: Below neutral (orange) - lack of positive expression
+- **0.5 - 0.65**: Neutral to moderate (yellow) - subtle positive signs
+- **0.65 - 0.75**: Good satisfaction (light green) - clear positive expressions
+- **0.75 - 1.0**: High satisfaction (green) - strong positive expressions
+
+**Note**: The system uses a balanced stringent scale where:
+- High satisfaction (>0.75) requires **clear positive expressions** but is achievable
+- Low satisfaction (<0.35) is **easily triggered** by negative expressions
+- Most scores will fall in the **0.3-0.7 range** for realistic assessment
+- Baseline starts at **~0.4** (slightly pessimistic) but allows for growth
 
 #### Satisfaction Trend
 - **Increasing**: Satisfaction is improving over time
