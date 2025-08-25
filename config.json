@@ -1,0 +1,33 @@
+{
+  "camera_settings": {
+    "camera_index": 0,
+    "frame_width": 640,
+    "frame_height": 480,
+    "fps": 30
+  },
+  "analysis_settings": {
+    "window_size": 30,
+    "show_landmarks": true,
+    "show_satisfaction": true,
+    "save_results": true
+  },
+  "satisfaction_weights": {
+    "eye_openness": 0.2,
+    "mouth_curvature": 0.3,
+    "eyebrow_position": 0.15,
+    "facial_symmetry": 0.1,
+    "micro_movements": 0.25
+  },
+  "thresholds": {
+    "low_satisfaction": 0.3,
+    "moderate_satisfaction": 0.5,
+    "high_satisfaction": 0.7,
+    "min_detection_confidence": 0.5,
+    "min_tracking_confidence": 0.5
+  },
+  "display": {
+    "satisfaction_bar_width": 200,
+    "satisfaction_bar_height": 20,
+    "update_interval_frames": 30
+  }
+}

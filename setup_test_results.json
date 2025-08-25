@@ -1,0 +1,9 @@
+{
+  "setup_test": {
+    "timestamp": "automated_setup",
+    "python_version_ok": true,
+    "packages_installed": true,
+    "camera_tested": true,
+    "mediapipe_tested": true
+  }
+}
